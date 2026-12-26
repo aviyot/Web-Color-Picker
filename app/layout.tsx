@@ -17,6 +17,8 @@ export const metadata: Metadata = {
     "color name finder",
     "HEX to RGB",
     "RGB to HSL",
+    "OKLCH",
+    "RGB to OKLCH",
     "web colors",
     "CSS colors",
   ],
