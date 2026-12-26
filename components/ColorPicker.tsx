@@ -19,6 +19,7 @@ import {
 import ChannelSlider from "@/components/ChannelSlider";
 import CopyField from "@/components/CopyField";
 import {
+  BLACK_RGB,
   COLORS,
   canAdjustChannels,
   clamp,
@@ -27,6 +28,7 @@ import {
   incValue,
   isLight,
   randomValue,
+  rgbEquals,
   toHex,
   toHslString,
   toOklchString,
@@ -45,47 +47,110 @@ interface ColorName {
 
 const DEFAULT_STEP = 16;
 const ALL_CHECKED: Record<ColorKey, boolean> = { red: true, green: true, blue: true };
+const MAX_CACHE_SIZE = 500;
+const FETCH_DEBOUNCE_MS = 250;
+const FETCH_TIMEOUT_MS = 8000;
+
+const COLOR_NAME_CACHE = new Map<string, ColorName>();
+
+function cacheColorName(key: string, value: ColorName) {
+  if (COLOR_NAME_CACHE.size >= MAX_CACHE_SIZE) {
+    const oldestKey = COLOR_NAME_CACHE.keys().next().value;
+    if (oldestKey !== undefined) COLOR_NAME_CACHE.delete(oldestKey);
+  }
+  COLOR_NAME_CACHE.set(key, value);
+}
+
+function isValidColorName(name: unknown): name is ColorName {
+  if (!name || typeof name !== "object") return false;
+  const candidate = name as Record<string, unknown>;
+  return (
+    typeof candidate.value === "string" &&
+    candidate.value.trim().length > 0 &&
+    typeof candidate.closest_named_hex === "string" &&
+    hexToRgb(candidate.closest_named_hex) !== null &&
+    typeof candidate.exact_match_name === "boolean" &&
+    typeof candidate.distance === "number" &&
+    Number.isFinite(candidate.distance)
+  );
+}
 
 export default function ColorPicker() {
-  const [rgb, setRgb] = useState<RGB>({ red: 0, green: 0, blue: 0 });
+  const [rgb, setRgb] = useState<RGB>(BLACK_RGB);
   const [step, setStep] = useState(DEFAULT_STEP);
+  const [stepDraft, setStepDraft] = useState(String(DEFAULT_STEP));
+  const [stepFocused, setStepFocused] = useState(false);
   const [checkStatus, setCheckStatus] = useState(ALL_CHECKED);
   const [colorName, setColorName] = useState<ColorName | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
+
+  const setRgbIfChanged = useCallback((updater: RGB | ((prev: RGB) => RGB)) => {
+    setRgb((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      return rgbEquals(prev, next) ? prev : next;
+    });
+  }, []);
 
   useEffect(() => {
+    const key = `${rgb.red},${rgb.green},${rgb.blue}`;
+    const cached = COLOR_NAME_CACHE.get(key);
+    if (cached) {
+      setColorName(cached);
+      setError(false);
+      setLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
+    let timedOut = false;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     setLoading(true);
+    setError(false);
+
     // Debounce so dragging a slider doesn't flood the API.
-    const timer = setTimeout(() => {
-      fetch(`https://www.thecolorapi.com/id?rgb=${rgb.red},${rgb.green},${rgb.blue}`, {
+    const debounceId = setTimeout(() => {
+      timeoutId = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, FETCH_TIMEOUT_MS);
+
+      fetch(`https://www.thecolorapi.com/id?rgb=${key}`, {
         signal: controller.signal,
       })
         .then((res) => {
           if (!res.ok) throw new Error(res.statusText);
           return res.json();
         })
-        .then((data: { name: ColorName }) => {
+        .then((data: { name?: unknown }) => {
+          if (!isValidColorName(data?.name)) {
+            throw new Error("Invalid color API response");
+          }
+          cacheColorName(key, data.name);
           setColorName(data.name);
           setError(false);
           setLoading(false);
         })
         .catch((err) => {
-          if (err.name === "AbortError") return;
+          if (err?.name === "AbortError" && !timedOut) return;
           setError(true);
           setLoading(false);
+        })
+        .finally(() => {
+          if (timeoutId !== null) clearTimeout(timeoutId);
         });
-    }, 250);
+    }, FETCH_DEBOUNCE_MS);
 
     return () => {
-      clearTimeout(timer);
+      clearTimeout(debounceId);
+      if (timeoutId !== null) clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [rgb]);
+  }, [rgb.red, rgb.green, rgb.blue, retryCount]);
 
   const updateChecked = (fn: (value: number) => number) =>
-    setRgb((prev) => {
+    setRgbIfChanged((prev) => {
       const next = { ...prev };
       for (const color of COLORS) {
         if (checkStatus[color]) next[color] = fn(prev[color]);
@@ -94,24 +159,34 @@ export default function ColorPicker() {
     });
 
   const generateRandomColor = useCallback(() => {
-    setRgb((prev) => {
+    setRgbIfChanged((prev) => {
       const next = { ...prev };
       for (const color of COLORS) {
         if (checkStatus[color]) next[color] = randomValue(step);
       }
       return next;
     });
-  }, [checkStatus, step]);
+  }, [checkStatus, step, setRgbIfChanged]);
 
   useEffect(() => {
-    generateRandomColor();
-    // Generate a random color only on first mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setRgb({
+      red: randomValue(DEFAULT_STEP),
+      green: randomValue(DEFAULT_STEP),
+      blue: randomValue(DEFAULT_STEP),
+    });
   }, []);
 
+  const commitStepDraft = (raw: string) => {
+    if (raw.trim() === "") return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    setStep(clamp(Math.round(parsed), 1, 255));
+  };
+
   const reset = () => {
-    setRgb({ red: 0, green: 0, blue: 0 });
+    setRgbIfChanged(BLACK_RGB);
     setStep(DEFAULT_STEP);
+    setStepDraft(String(DEFAULT_STEP));
     setCheckStatus(ALL_CHECKED);
   };
 
@@ -123,22 +198,36 @@ export default function ColorPicker() {
   const noneActive = COLORS.every((c) => !checkStatus[c]);
   const canDecrease = canAdjustChannels(rgb, checkStatus, step, decValue);
   const canIncrease = canAdjustChannels(rgb, checkStatus, step, incValue);
-  // While loading, the shown name belongs to the previous color, so don't claim exactness.
-  const nameLabel =
-    !colorName || loading
-      ? "Finding name…"
-      : colorName.exact_match_name
-        ? "✓ Exact color name"
-        : "≈ Approximate name";
-  const namePrefix = colorName && !loading && !colorName.exact_match_name ? "≈ " : "";
+
+  const nameLabel = loading
+    ? "Finding name…"
+    : error
+      ? "Name unavailable"
+      : !colorName
+        ? "Finding name…"
+        : colorName.exact_match_name
+          ? "✓ Exact color name"
+          : "≈ Approximate name";
+  const namePrefix =
+    !loading && !error && colorName && !colorName.exact_match_name ? "≈ " : "";
+  const previewTitle = error ? "Name unavailable" : colorName ? colorName.value : "…";
+  const liveAnnouncement = `${hex}, ${
+    error
+      ? "color name unavailable"
+      : loading
+        ? "finding color name"
+        : colorName
+          ? colorName.value
+          : ""
+  }`;
 
   return (
     <div className="app-shell" style={{ "--current": rgbString } as React.CSSProperties}>
       <Navbar bg="dark" data-bs-theme="dark" className="shadow-sm">
         <Container>
-          <Navbar.Brand className="d-flex align-items-center gap-2 fw-semibold">
-            <span className="brand-dot" style={{ background: rgbString }} />
-            {SITE_NAME}
+          <Navbar.Brand className="d-flex align-items-center gap-2">
+            <span className="brand-dot" style={{ background: rgbString }} aria-hidden="true" />
+            <h1 className="h5 mb-0 fw-semibold">{SITE_NAME}</h1>
           </Navbar.Brand>
           <Navbar.Text className="d-none d-md-block small">
             Mix a color, find its name and copy its code
@@ -146,19 +235,24 @@ export default function ColorPicker() {
         </Container>
       </Navbar>
 
+      <div className="visually-hidden" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
+      </div>
+
       {/* Mobile-only preview that stays visible while scrolling through the controls. */}
       <div
         className="mobile-preview sticky-top d-lg-none shadow"
         style={{ background: rgbString, color: textColor }}
-        aria-hidden="true"
       >
         <Container className="d-flex align-items-center justify-content-between gap-3 py-3">
           <div className="min-w-0">
             <div className="small fw-semibold text-uppercase opacity-75">{nameLabel}</div>
             <div className={`fw-bold fs-5 text-truncate ${loading ? "opacity-50" : ""}`}>
               {namePrefix}
-              {colorName ? colorName.value : "…"}
-              {loading && <span className="spinner-grow spinner-grow-sm ms-2 align-middle" />}
+              {previewTitle}
+              {loading && (
+                <span className="spinner-grow spinner-grow-sm ms-2 align-middle" aria-hidden="true" />
+              )}
             </div>
             <div className="small opacity-75 font-monospace">{rgbString}</div>
           </div>
@@ -166,30 +260,32 @@ export default function ColorPicker() {
         </Container>
       </div>
 
-      <Container className="py-4">
+      <Container as="main" className="py-4">
         <Row className="g-4">
           <Col lg={7} className="order-2 order-lg-1">
             <Card className="shadow-sm border-0 overflow-hidden h-100">
               <div
                 className="preview d-none d-lg-flex flex-column justify-content-end p-4"
                 style={{ background: rgbString, color: textColor }}
-                aria-live="polite"
               >
                 <div className="text-uppercase small opacity-75 fw-semibold">
                   {nameLabel}
-                  {colorName && !colorName.exact_match_name && !loading && (
+                  {colorName && !colorName.exact_match_name && !loading && !error && (
                     <span className="ms-1">
                       · closest named color is {closestHex}
                     </span>
                   )}
                 </div>
-                <h1 className={`display-5 fw-bold mb-1 text-break ${loading ? "opacity-50" : ""}`}>
+                <div className={`display-5 fw-bold mb-1 text-break ${loading ? "opacity-50" : ""}`}>
                   {namePrefix}
-                  {colorName ? colorName.value : "…"}
+                  {previewTitle}
                   {loading && (
-                    <span className="spinner-grow spinner-grow-sm ms-3 align-middle" />
+                    <span
+                      className="spinner-grow spinner-grow-sm ms-3 align-middle"
+                      aria-hidden="true"
+                    />
                   )}
-                </h1>
+                </div>
                 <div className="font-monospace fs-4">{hex}</div>
               </div>
 
@@ -208,8 +304,18 @@ export default function ColorPicker() {
                   Closest named color
                 </h2>
                 {error ? (
-                  <Alert variant="warning" className="mb-0 py-2">
-                    Couldn&apos;t load the color name. Check your connection and try again.
+                  <Alert
+                    variant="warning"
+                    className="mb-0 py-2 d-flex flex-wrap align-items-center justify-content-between gap-2"
+                  >
+                    <span>Couldn&apos;t load the color name. Check your connection and try again.</span>
+                    <Button
+                      size="sm"
+                      variant="outline-dark"
+                      onClick={() => setRetryCount((c) => c + 1)}
+                    >
+                      Retry
+                    </Button>
                   </Alert>
                 ) : colorName && closestHex && closestRgb ? (
                   <div className="d-flex flex-wrap align-items-center gap-3">
@@ -237,7 +343,7 @@ export default function ColorPicker() {
                         size="sm"
                         variant="outline-primary"
                         className="text-nowrap"
-                        onClick={() => setRgb(closestRgb)}
+                        onClick={() => setRgbIfChanged(closestRgb)}
                       >
                         Use it
                       </Button>
@@ -270,7 +376,9 @@ export default function ColorPicker() {
                     onCheckedChange={(checked) =>
                       setCheckStatus((prev) => ({ ...prev, [color]: checked }))
                     }
-                    onValueChange={(value) => setRgb((prev) => ({ ...prev, [color]: value }))}
+                    onValueChange={(value) =>
+                      setRgbIfChanged((prev) => ({ ...prev, [color]: value }))
+                    }
                   />
                 ))}
 
@@ -284,8 +392,25 @@ export default function ColorPicker() {
                       min={1}
                       max={255}
                       aria-label="Step"
-                      value={step}
-                      onChange={(e) => setStep(clamp(Math.round(+e.target.value), 1, 255))}
+                      value={stepFocused ? stepDraft : String(step)}
+                      onFocus={() => {
+                        setStepDraft(String(step));
+                        setStepFocused(true);
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setStepDraft(raw);
+                        commitStepDraft(raw);
+                      }}
+                      onBlur={() => {
+                        commitStepDraft(stepDraft);
+                        setStepFocused(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.currentTarget.blur();
+                        }
+                      }}
                     />
                   </InputGroup>
                   <Form.Text>How much −/+ change each active channel.</Form.Text>
@@ -324,12 +449,12 @@ export default function ColorPicker() {
           </Col>
         </Row>
 
-        <p className="text-center small text-body-secondary mt-4 mb-0">
+        <footer className="text-center small text-body-secondary mt-4 mb-0">
           Color names by{" "}
           <a href="https://www.thecolorapi.com" target="_blank" rel="noreferrer">
             The Color API
           </a>
-        </p>
+        </footer>
       </Container>
     </div>
   );
