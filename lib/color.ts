@@ -3,6 +3,13 @@ export type RGB = Record<ColorKey, number>;
 
 export const COLORS: ColorKey[] = ["red", "green", "blue"];
 
+export const BLACK_RGB: RGB = { red: 0, green: 0, blue: 0 };
+export const WHITE_RGB: RGB = { red: 255, green: 255, blue: 255 };
+const DARK_TEXT_RGB: RGB = { red: 33, green: 37, blue: 41 };
+
+export const rgbEquals = (a: RGB, b: RGB) =>
+  a.red === b.red && a.green === b.green && a.blue === b.blue;
+
 export const clamp = (value: number, min = 0, max = 255) =>
   Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
 
@@ -12,13 +19,42 @@ export const toRgbString = ({ red, green, blue }: RGB) =>
 export const toHex = ({ red, green, blue }: RGB) =>
   "#" +
   [red, green, blue]
-    .map((v) => v.toString(16).padStart(2, "0"))
+    .map((v) => clamp(Math.round(v)).toString(16).padStart(2, "0"))
     .join("")
     .toUpperCase();
 
-export const hexToRgb = (hex: string): RGB => {
-  const n = parseInt(hex.replace("#", ""), 16);
+export const hexToRgb = (hex: string): RGB | null => {
+  const cleaned = hex.trim().replace(/^#/, "");
+  let fullHex: string;
+  if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+    fullHex = cleaned
+      .split("")
+      .map((ch) => ch + ch)
+      .join("");
+  } else if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+    fullHex = cleaned;
+  } else {
+    return null;
+  }
+  const n = parseInt(fullHex, 16);
   return { red: (n >> 16) & 255, green: (n >> 8) & 255, blue: n & 255 };
+};
+
+export const parseColorInput = (input: string): RGB | null => {
+  const hexMatch = hexToRgb(input);
+  if (hexMatch) return hexMatch;
+
+  const trimmed = input.trim();
+  const rgbMatch = trimmed.match(
+    /^rgb\(\s*(\d{1,3})\s*(?:,\s*|\s+)(\d{1,3})\s*(?:,\s*|\s+)(\d{1,3})\s*\)$/i
+  );
+  if (!rgbMatch) return null;
+
+  const red = Number(rgbMatch[1]);
+  const green = Number(rgbMatch[2]);
+  const blue = Number(rgbMatch[3]);
+  if (red > 255 || green > 255 || blue > 255) return null;
+  return { red, green, blue };
 };
 
 export const toHslString = ({ red, green, blue }: RGB) => {
@@ -73,8 +109,32 @@ export const toOklchString = (rgb: RGB) => {
   return `oklch(${+(l * 100).toFixed(1)}% ${+c.toFixed(3)} ${hue})`;
 };
 
-export const isLight = ({ red, green, blue }: RGB) =>
-  (0.299 * red + 0.587 * green + 0.114 * blue) / 255 > 0.6;
+/** WCAG 2.1 relative luminance for an sRGB color (0 = black, 1 = white). */
+export const relativeLuminance = ({ red, green, blue }: RGB) =>
+  0.2126 * srgbToLinear(red) +
+  0.7152 * srgbToLinear(green) +
+  0.0722 * srgbToLinear(blue);
+
+/** WCAG 2.1 contrast ratio between two sRGB colors (1 to 21). */
+export const contrastRatio = (a: RGB, b: RGB) => {
+  const l1 = relativeLuminance(a);
+  const l2 = relativeLuminance(b);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+};
+
+export type WcagGrade = "AAA" | "AA" | "AA Large" | "Fail";
+
+export const wcagGrade = (ratio: number): WcagGrade => {
+  if (ratio >= 7) return "AAA";
+  if (ratio >= 4.5) return "AA";
+  if (ratio >= 3) return "AA Large";
+  return "Fail";
+};
+
+export const isLight = (rgb: RGB) =>
+  contrastRatio(rgb, DARK_TEXT_RGB) > contrastRatio(rgb, WHITE_RGB);
 
 export const incValue = (value: number, step: number) => {
   if (value === 0 && step > 1) return step - 1;
@@ -91,10 +151,22 @@ export const canAdjustChannels = (
   adjust: (value: number, step: number) => number
 ) => COLORS.some((color) => active[color] && adjust(rgb[color], step) !== rgb[color]);
 
-export const randomValue = (step: number) => {
-  const numOfSteps = 256 / step + 1;
-  const value = Math.floor(Math.random() * numOfSteps) * step - 1;
-  return clamp(value > -1 ? value : value + 1);
+/** Returns all unique channel values reachable from 0 by repeated `incValue` steps. */
+export const stepValues = (step: number): number[] => {
+  const safeStep = clamp(Math.round(step), 1, 255);
+  const values: number[] = [0];
+  let current = 0;
+  while (current < 255) {
+    current = incValue(current, safeStep);
+    values.push(current);
+  }
+  return values;
+};
+
+export const randomValue = (step: number, rng: () => number = Math.random) => {
+  const values = stepValues(step);
+  const idx = Math.min(values.length - 1, Math.max(0, Math.floor(rng() * values.length)));
+  return values[idx];
 };
 
 /** Gradient showing how the color changes as one channel goes 0 → 255. */
