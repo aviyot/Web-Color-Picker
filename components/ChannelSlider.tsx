@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { Col, Form, Row } from "react-bootstrap";
 import { channelGradient, clamp, type ColorKey, type RGB } from "@/lib/color";
 
@@ -21,6 +22,16 @@ export default function ChannelSlider({
   onValueChange,
 }: Props) {
   const id = `channel-${color}`;
+  const [draft, setDraft] = useState(String(rgb[color]));
+  const [focused, setFocused] = useState(false);
+
+  const commitDraft = (raw: string) => {
+    if (raw.trim() === "") return;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    const next = clamp(Math.round(parsed));
+    if (next !== rgb[color]) onValueChange(next);
+  };
 
   return (
     <div className={`channel mb-3 ${checked ? "" : "channel-locked"}`}>
@@ -47,8 +58,25 @@ export default function ChannelSlider({
             size="sm"
             min={0}
             max={255}
-            value={rgb[color]}
-            onChange={(e) => onValueChange(clamp(Math.round(+e.target.value)))}
+            value={focused ? draft : String(rgb[color])}
+            onFocus={() => {
+              setDraft(String(rgb[color]));
+              setFocused(true);
+            }}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setDraft(raw);
+              commitDraft(raw);
+            }}
+            onBlur={() => {
+              commitDraft(draft);
+              setFocused(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.currentTarget.blur();
+              }
+            }}
             className="channel-number font-monospace"
             aria-label={`${LABELS[color]} value`}
           />

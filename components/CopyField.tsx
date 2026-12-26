@@ -1,10 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, InputGroup, Form } from "react-bootstrap";
 
 export default function CopyField({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return clearTimer;
+  }, []);
+
+  useEffect(() => {
+    clearTimer();
+    setCopied(false);
+  }, [value]);
 
   const copy = async () => {
     try {
@@ -13,14 +30,25 @@ export default function CopyField({ label, value }: { label: string; value: stri
       // Fallback for browsers/contexts where the Clipboard API is unavailable.
       const textarea = document.createElement("textarea");
       textarea.value = value;
+      textarea.readOnly = true;
+      textarea.setAttribute("aria-hidden", "true");
+      textarea.style.position = "fixed";
+      textarea.style.top = "0";
+      textarea.style.left = "0";
+      textarea.style.opacity = "0";
+      textarea.style.pointerEvents = "none";
       document.body.appendChild(textarea);
       textarea.select();
       const ok = document.execCommand("copy");
       textarea.remove();
       if (!ok) return;
     }
+    clearTimer();
     setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
+    timerRef.current = setTimeout(() => {
+      setCopied(false);
+      timerRef.current = null;
+    }, 1200);
   };
 
   return (
@@ -31,9 +59,13 @@ export default function CopyField({ label, value }: { label: string; value: stri
         variant={copied ? "success" : "outline-secondary"}
         onClick={copy}
         className="copy-btn"
+        aria-label={copied ? `${label} copied` : `Copy ${label}`}
       >
         {copied ? "Copied" : "Copy"}
       </Button>
+      <span className="visually-hidden" role="status" aria-live="polite">
+        {copied ? `${label} copied to clipboard` : ""}
+      </span>
     </InputGroup>
   );
 }
