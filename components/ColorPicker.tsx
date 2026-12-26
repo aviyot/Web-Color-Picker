@@ -51,10 +51,16 @@ interface ColorName {
 }
 
 const DEFAULT_STEP = 16;
+const INITIAL_RGB: RGB = { red: 42, green: 157, blue: 143 };
 const ALL_CHECKED: Record<ColorKey, boolean> = { red: true, green: true, blue: true };
 const MAX_CACHE_SIZE = 500;
+const MAX_HISTORY_SIZE = 20;
+const MAX_RECENT_COLORS = 8;
+const RECENT_STORAGE_KEY = "hue-lab-recent-colors";
 const FETCH_DEBOUNCE_MS = 250;
 const FETCH_TIMEOUT_MS = 8000;
+const URL_SYNC_DEBOUNCE_MS = 300;
+const RECENT_DEBOUNCE_MS = 600;
 
 const COLOR_NAME_CACHE = new Map<string, ColorName>();
 
@@ -87,7 +93,10 @@ function contrastBadgeVariant(grade: WcagGrade) {
 }
 
 export default function ColorPicker() {
-  const [rgb, setRgb] = useState<RGB>(BLACK_RGB);
+  const [rgb, setRgb] = useState<RGB>(INITIAL_RGB);
+  const [ready, setReady] = useState(false);
+  const [history, setHistory] = useState<RGB[]>([]);
+  const [recentColors, setRecentColors] = useState<RGB[]>([]);
   const [step, setStep] = useState(DEFAULT_STEP);
   const [stepDraft, setStepDraft] = useState(String(DEFAULT_STEP));
   const [stepFocused, setStepFocused] = useState(false);
@@ -107,11 +116,77 @@ export default function ColorPicker() {
     });
   }, []);
 
+  const applyDiscreteColor = useCallback(
+    (updater: RGB | ((prev: RGB) => RGB)) => {
+      const next = typeof updater === "function" ? updater(rgb) : updater;
+      if (rgbEquals(rgb, next)) return;
+      const previous = rgb;
+      setRgb(next);
+      setHistory((prevHistory) => [
+        ...prevHistory.slice(-(MAX_HISTORY_SIZE - 1)),
+        previous,
+      ]);
+    },
+    [rgb]
+  );
+
+  const undo = () => {
+    if (history.length === 0) return;
+    const previous = history[history.length - 1];
+    setHistory((prevHistory) => prevHistory.slice(0, -1));
+    setRgb(previous);
+  };
+
   useEffect(() => {
     setColorInputInvalid(false);
   }, [rgb.red, rgb.green, rgb.blue]);
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlColorParam = params.get("color");
+    const hashColorParam = window.location.hash.replace(/^#/, "");
+    const fromUrl =
+      (urlColorParam ? hexToRgb(urlColorParam) : null) ??
+      (hashColorParam ? hexToRgb(hashColorParam) : null);
+
+    setRgb(
+      fromUrl ?? {
+        red: randomValue(DEFAULT_STEP),
+        green: randomValue(DEFAULT_STEP),
+        blue: randomValue(DEFAULT_STEP),
+      }
+    );
+
+    try {
+      const raw = window.localStorage.getItem(RECENT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const valid: RGB[] = [];
+          const seen = new Set<string>();
+          for (const item of parsed) {
+            if (typeof item !== "string") continue;
+            const color = hexToRgb(item);
+            if (!color) continue;
+            const key = toHex(color);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            valid.push(color);
+            if (valid.length >= MAX_RECENT_COLORS) break;
+          }
+          setRecentColors(valid);
+        }
+      }
+    } catch {
+      // Ignore storage read/parse errors (e.g. privacy mode).
+    }
+
+    setReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+
     const key = `${rgb.red},${rgb.green},${rgb.blue}`;
     const cached = COLOR_NAME_CACHE.get(key);
     if (cached) {
@@ -165,10 +240,49 @@ export default function ColorPicker() {
       if (timeoutId !== null) clearTimeout(timeoutId);
       controller.abort();
     };
-  }, [rgb.red, rgb.green, rgb.blue, retryCount]);
+  }, [ready, rgb.red, rgb.green, rgb.blue, retryCount]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("color", toHex(rgb).slice(1));
+        url.hash = "";
+        window.history.replaceState(null, "", url.toString());
+      } catch {
+        // Ignore history restrictions.
+      }
+    }, URL_SYNC_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [ready, rgb]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => {
+      setRecentColors((prev) => {
+        const currentHex = toHex(rgb);
+        if (prev.length > 0 && toHex(prev[0]) === currentHex) return prev;
+        const next = [rgb, ...prev.filter((item) => toHex(item) !== currentHex)].slice(
+          0,
+          MAX_RECENT_COLORS
+        );
+        try {
+          window.localStorage.setItem(
+            RECENT_STORAGE_KEY,
+            JSON.stringify(next.map((item) => toHex(item)))
+          );
+        } catch {
+          // Ignore storage write errors.
+        }
+        return next;
+      });
+    }, RECENT_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [ready, rgb]);
 
   const updateChecked = (fn: (value: number) => number) =>
-    setRgbIfChanged((prev) => {
+    applyDiscreteColor((prev) => {
       const next = { ...prev };
       for (const color of COLORS) {
         if (checkStatus[color]) next[color] = fn(prev[color]);
@@ -177,22 +291,14 @@ export default function ColorPicker() {
     });
 
   const generateRandomColor = useCallback(() => {
-    setRgbIfChanged((prev) => {
+    applyDiscreteColor((prev) => {
       const next = { ...prev };
       for (const color of COLORS) {
         if (checkStatus[color]) next[color] = randomValue(step);
       }
       return next;
     });
-  }, [checkStatus, step, setRgbIfChanged]);
-
-  useEffect(() => {
-    setRgb({
-      red: randomValue(DEFAULT_STEP),
-      green: randomValue(DEFAULT_STEP),
-      blue: randomValue(DEFAULT_STEP),
-    });
-  }, []);
+  }, [checkStatus, step, applyDiscreteColor]);
 
   const commitStepDraft = (raw: string) => {
     if (raw.trim() === "") return;
@@ -202,7 +308,7 @@ export default function ColorPicker() {
   };
 
   const reset = () => {
-    setRgbIfChanged(BLACK_RGB);
+    applyDiscreteColor(BLACK_RGB);
     setStep(DEFAULT_STEP);
     setStepDraft(String(DEFAULT_STEP));
     setCheckStatus(ALL_CHECKED);
@@ -367,7 +473,7 @@ export default function ColorPicker() {
                         size="sm"
                         variant="outline-primary"
                         className="text-nowrap"
-                        onClick={() => setRgbIfChanged(closestRgb)}
+                        onClick={() => applyDiscreteColor(closestRgb)}
                       >
                         Use it
                       </Button>
@@ -429,7 +535,7 @@ export default function ColorPicker() {
                       value={hex}
                       onChange={(e) => {
                         const parsed = hexToRgb(e.target.value);
-                        if (parsed) setRgbIfChanged(parsed);
+                        if (parsed) applyDiscreteColor(parsed);
                       }}
                       className="color-well"
                       title="Pick a color visually"
@@ -452,7 +558,7 @@ export default function ColorPicker() {
                         const parsed = parseColorInput(raw);
                         if (parsed) {
                           setColorInputInvalid(false);
-                          setRgbIfChanged(parsed);
+                          applyDiscreteColor(parsed);
                         } else if (raw.trim() === "") {
                           setColorInputInvalid(false);
                         }
@@ -463,7 +569,7 @@ export default function ColorPicker() {
                           const parsed = parseColorInput(trimmed);
                           if (parsed) {
                             setColorInputInvalid(false);
-                            setRgbIfChanged(parsed);
+                            applyDiscreteColor(parsed);
                           } else {
                             setColorInputInvalid(true);
                           }
@@ -478,7 +584,7 @@ export default function ColorPicker() {
                           const parsed = parseColorInput(trimmed);
                           if (parsed) {
                             setColorInputInvalid(false);
-                            setRgbIfChanged(parsed);
+                            applyDiscreteColor(parsed);
                             e.currentTarget.blur();
                           } else if (trimmed !== "") {
                             setColorInputInvalid(true);
@@ -566,9 +672,49 @@ export default function ColorPicker() {
                     + Lighter
                   </Button>
                 </ButtonGroup>
-                <Button variant="outline-secondary" className="w-100" onClick={reset}>
-                  Reset
-                </Button>
+                <div className="d-flex gap-2">
+                  <Button
+                    variant="outline-secondary"
+                    className="flex-fill"
+                    disabled={history.length === 0}
+                    onClick={undo}
+                  >
+                    Undo
+                  </Button>
+                  <Button
+                    variant="outline-secondary"
+                    className="flex-fill"
+                    onClick={reset}
+                  >
+                    Reset
+                  </Button>
+                </div>
+
+                {recentColors.length > 0 && (
+                  <div className="mt-4">
+                    <div className="small text-uppercase text-body-secondary fw-semibold mb-2">
+                      Recent colors
+                    </div>
+                    <div className="d-flex flex-wrap gap-2">
+                      {recentColors.map((color) => {
+                        const swatchHex = toHex(color);
+                        const isActive = swatchHex === hex;
+                        return (
+                          <button
+                            key={swatchHex}
+                            type="button"
+                            className={`recent-swatch ${isActive ? "recent-swatch-active" : ""}`}
+                            style={{ background: swatchHex }}
+                            title={swatchHex}
+                            aria-label={`Select recent color ${swatchHex}`}
+                            aria-pressed={isActive}
+                            onClick={() => applyDiscreteColor(color)}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </Card.Body>
             </Card>
           </Col>

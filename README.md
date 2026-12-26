@@ -1,6 +1,6 @@
 # Hue Lab 🎨
 
-**Hue Lab** is an RGB color mixer and color name finder. Mix any color with sliders, see its closest named color, and copy its HEX, RGB and HSL codes in one click.
+**Hue Lab** is an RGB color mixer and color name finder. Mix any color with sliders, see its closest named color, and copy its HEX, RGB, HSL and OKLCH codes in one click.
 
 Built with [Next.js](https://nextjs.org) (App Router), React, TypeScript and [React Bootstrap](https://react-bootstrap.github.io).
 
@@ -11,7 +11,10 @@ Built with [Next.js](https://nextjs.org) (App Router), React, TypeScript and [Re
 - **Channel lock** – switch off a channel to keep it fixed while using **− Darker**, **Random** and **+ Lighter**.
 - **Step control** – choose how much −/+ changes each active channel. Values stop at 0 and 255, and each button is disabled when it cannot change any active channel.
 - **Copy color codes** – HEX, RGB, HSL and modern [OKLCH](https://developer.mozilla.org/en-US/docs/Web/CSS/color_value/oklch), each with a copy button.
+- **Direct color input** – paste a HEX (`#3A7BD5` / `#F0A`) or `rgb(r, g, b)` value, or use the built-in visual color picker.
+- **WCAG contrast meter** – live contrast ratios and AAA / AA / AA Large / Fail grades against white and black text.
 - **Closest named color** – the name, distance and a side-by-side comparison, plus a **Use it** button to jump to the exact named color.
+- **Shareable URL, Undo & recent colors** – the active color syncs to `?color=RRGGBB`, discrete changes can be undone, and your recent colors are saved in `localStorage`.
 - **Responsive layout** – side by side on desktop, stacked on mobile.
 
 Color names come from [The Color API](https://www.thecolorapi.com). Requests are debounced, so dragging a slider doesn't flood the API.
@@ -34,9 +37,10 @@ Open [http://localhost:3000](http://localhost:3000).
 | Command         | Description                      |
 | --------------- | -------------------------------- |
 | `npm run dev`   | Start the development server     |
-| `npm run build` | Create a production build        |
-| `npm run start` | Serve the production build       |
-| `npm test`      | Run the color adjustment tests   |
+| `npm run build`     | Create a production build        |
+| `npm run start`     | Serve the production build       |
+| `npm run typecheck` | Run TypeScript type checking     |
+| `npm test`          | Run the color helper unit tests  |
 
 ### Environment variables
 
