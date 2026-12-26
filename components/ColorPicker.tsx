@@ -21,20 +21,25 @@ import CopyField from "@/components/CopyField";
 import {
   BLACK_RGB,
   COLORS,
+  WHITE_RGB,
   canAdjustChannels,
   clamp,
+  contrastRatio,
   decValue,
   hexToRgb,
   incValue,
   isLight,
+  parseColorInput,
   randomValue,
   rgbEquals,
   toHex,
   toHslString,
   toOklchString,
   toRgbString,
+  wcagGrade,
   type ColorKey,
   type RGB,
+  type WcagGrade,
 } from "@/lib/color";
 import { SITE_NAME } from "@/lib/site";
 
@@ -75,11 +80,20 @@ function isValidColorName(name: unknown): name is ColorName {
   );
 }
 
+function contrastBadgeVariant(grade: WcagGrade) {
+  if (grade === "AAA" || grade === "AA") return { bg: "success" as const, text: undefined };
+  if (grade === "AA Large") return { bg: "warning" as const, text: "dark" as const };
+  return { bg: "danger" as const, text: undefined };
+}
+
 export default function ColorPicker() {
   const [rgb, setRgb] = useState<RGB>(BLACK_RGB);
   const [step, setStep] = useState(DEFAULT_STEP);
   const [stepDraft, setStepDraft] = useState(String(DEFAULT_STEP));
   const [stepFocused, setStepFocused] = useState(false);
+  const [colorInputDraft, setColorInputDraft] = useState("");
+  const [colorInputFocused, setColorInputFocused] = useState(false);
+  const [colorInputInvalid, setColorInputInvalid] = useState(false);
   const [checkStatus, setCheckStatus] = useState(ALL_CHECKED);
   const [colorName, setColorName] = useState<ColorName | null>(null);
   const [loading, setLoading] = useState(true);
@@ -92,6 +106,10 @@ export default function ColorPicker() {
       return rgbEquals(prev, next) ? prev : next;
     });
   }, []);
+
+  useEffect(() => {
+    setColorInputInvalid(false);
+  }, [rgb.red, rgb.green, rgb.blue]);
 
   useEffect(() => {
     const key = `${rgb.red},${rgb.green},${rgb.blue}`;
@@ -193,6 +211,12 @@ export default function ColorPicker() {
   const hex = toHex(rgb);
   const rgbString = toRgbString(rgb);
   const textColor = isLight(rgb) ? "#212529" : "#ffffff";
+  const whiteContrast = contrastRatio(rgb, WHITE_RGB);
+  const blackContrast = contrastRatio(rgb, BLACK_RGB);
+  const contrastSamples = [
+    { label: "White text", textHex: "#ffffff", ratio: whiteContrast, grade: wcagGrade(whiteContrast) },
+    { label: "Black text", textHex: "#000000", ratio: blackContrast, grade: wcagGrade(blackContrast) },
+  ];
   const closestHex = colorName?.closest_named_hex.toUpperCase();
   const closestRgb = closestHex ? hexToRgb(closestHex) : null;
   const noneActive = COLORS.every((c) => !checkStatus[c]);
@@ -354,6 +378,37 @@ export default function ColorPicker() {
                     <Placeholder xs={6} /> <Placeholder xs={4} />
                   </Placeholder>
                 )}
+
+                <h2 className="h6 text-uppercase text-body-secondary fw-semibold mt-4 mb-3">
+                  Contrast (WCAG)
+                </h2>
+                <Row className="g-2">
+                  {contrastSamples.map((sample) => {
+                    const badgeStyle = contrastBadgeVariant(sample.grade);
+                    return (
+                      <Col sm={6} key={sample.label}>
+                        <div className="contrast-tile d-flex align-items-center gap-3 p-2 rounded-3">
+                          <div
+                            className="contrast-chip d-flex align-items-center justify-content-center rounded-2 fw-bold"
+                            style={{ background: rgbString, color: sample.textHex }}
+                            aria-hidden="true"
+                          >
+                            Aa
+                          </div>
+                          <div className="flex-grow-1 min-w-0">
+                            <div className="small fw-semibold">{sample.label}</div>
+                            <div className="small font-monospace text-body-secondary">
+                              {sample.ratio.toFixed(2)}:1
+                            </div>
+                          </div>
+                          <Badge bg={badgeStyle.bg} text={badgeStyle.text}>
+                            {sample.grade}
+                          </Badge>
+                        </div>
+                      </Col>
+                    );
+                  })}
+                </Row>
               </Card.Body>
             </Card>
           </Col>
@@ -362,10 +417,80 @@ export default function ColorPicker() {
             <Card className="shadow-sm border-0 h-100">
               <Card.Body className="p-4">
                 <h2 className="h5 fw-semibold mb-1">Mix your color</h2>
-                <p className="small text-body-secondary mb-4">
+                <p className="small text-body-secondary mb-3">
                   Drag the sliders, or switch off a channel to lock it while using −, Random
                   and +.
                 </p>
+
+                <Form.Group className="mb-3" controlId="color-input">
+                  <InputGroup size="sm" hasValidation>
+                    <Form.Control
+                      type="color"
+                      value={hex}
+                      onChange={(e) => {
+                        const parsed = hexToRgb(e.target.value);
+                        if (parsed) setRgbIfChanged(parsed);
+                      }}
+                      className="color-well"
+                      title="Pick a color visually"
+                      aria-label="Visual color picker"
+                    />
+                    <Form.Control
+                      type="text"
+                      className="font-monospace"
+                      placeholder="#RRGGBB or rgb(r, g, b)"
+                      aria-label="Enter HEX or RGB color"
+                      isInvalid={colorInputInvalid}
+                      value={colorInputFocused ? colorInputDraft : hex}
+                      onFocus={() => {
+                        setColorInputDraft(hex);
+                        setColorInputFocused(true);
+                      }}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setColorInputDraft(raw);
+                        const parsed = parseColorInput(raw);
+                        if (parsed) {
+                          setColorInputInvalid(false);
+                          setRgbIfChanged(parsed);
+                        } else if (raw.trim() === "") {
+                          setColorInputInvalid(false);
+                        }
+                      }}
+                      onBlur={() => {
+                        const trimmed = colorInputDraft.trim();
+                        if (trimmed !== "") {
+                          const parsed = parseColorInput(trimmed);
+                          if (parsed) {
+                            setColorInputInvalid(false);
+                            setRgbIfChanged(parsed);
+                          } else {
+                            setColorInputInvalid(true);
+                          }
+                        } else {
+                          setColorInputInvalid(false);
+                        }
+                        setColorInputFocused(false);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          const trimmed = colorInputDraft.trim();
+                          const parsed = parseColorInput(trimmed);
+                          if (parsed) {
+                            setColorInputInvalid(false);
+                            setRgbIfChanged(parsed);
+                            e.currentTarget.blur();
+                          } else if (trimmed !== "") {
+                            setColorInputInvalid(true);
+                          }
+                        }
+                      }}
+                    />
+                    <Form.Control.Feedback type="invalid">
+                      Enter a valid HEX (e.g. #3A7BD5) or rgb(r, g, b) value.
+                    </Form.Control.Feedback>
+                  </InputGroup>
+                </Form.Group>
 
                 {COLORS.map((color) => (
                   <ChannelSlider
