@@ -24,23 +24,23 @@ Color names come from [The Color API](https://www.thecolorapi.com). Requests are
 Requirements: Node.js 20.9 or later.
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000).
 
-> On Windows PowerShell, if script execution is blocked, use `npm.cmd` instead of `npm`.
+> On Windows PowerShell, if script execution is blocked, use `pnpm.cmd` instead of `pnpm`.
 
 ### Scripts
 
 | Command         | Description                      |
 | --------------- | -------------------------------- |
-| `npm run dev`   | Start the development server     |
-| `npm run build`     | Create a production build        |
-| `npm run start`     | Serve the production build       |
-| `npm run typecheck` | Run TypeScript type checking     |
-| `npm test`          | Run the color helper unit tests  |
+| `pnpm dev`   | Start the development server     |
+| `pnpm build`     | Create a production build        |
+| `pnpm start`     | Serve the production build       |
+| `pnpm typecheck` | Run TypeScript type checking     |
+| `pnpm test`          | Run the color helper unit tests  |
 
 ### Environment variables
 
