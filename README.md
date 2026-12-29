@@ -2,7 +2,7 @@
 
 **Hue Lab** is an RGB color mixer and color name finder. Mix any color with sliders, see its closest named color, and copy its HEX, RGB, HSL and OKLCH codes in one click.
 
-Built with [Next.js](https://nextjs.org) (App Router), React, TypeScript and [React Bootstrap](https://react-bootstrap.github.io).
+Built with [Next.js](https://nextjs.org) (App Router), React, TypeScript, [Tailwind CSS v4](https://tailwindcss.com), [shadcn/ui](https://ui.shadcn.com) (Base UI / `base-nova`), and [Lucide](https://lucide.dev).
 
 ## Features
 
@@ -52,9 +52,9 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ```text
 app/
-  layout.tsx            Root layout, Bootstrap CSS, metadata and viewport
+  layout.tsx            Root layout, Geist fonts, metadata and viewport
   page.tsx              Home page
-  globals.css           Custom styles (sliders, preview, layout)
+  globals.css           Tailwind v4 theme tokens and custom slider/shell styles
   icon.svg              App icon / favicon
   manifest.ts           Web app manifest
   opengraph-image.tsx   Generated social sharing image
@@ -62,9 +62,14 @@ components/
   ColorPicker.tsx       Main app UI and state
   ChannelSlider.tsx     Single RGB channel: lock switch, number input and slider
   CopyField.tsx         Read-only value with a copy button
+  ui/                   shadcn/ui Base UI components (base-nova)
 lib/
   color.ts              Color helpers (HEX/HSL/OKLCH conversion, step logic, contrast)
+  color.test.ts         Unit tests for color helpers
   site.ts               Site name, description and URL
+  utils.ts              Shared className helper (`cn`)
+components.json         shadcn/ui configuration (Base UI / base-nova / Lucide)
+postcss.config.mjs      Tailwind CSS v4 PostCSS config
 ```
 
 ## License
