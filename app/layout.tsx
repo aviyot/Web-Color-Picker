@@ -3,7 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_TITLE, SITE_URL } from "@/lib/site";
-import { Analytics } from "@vercel/analytics/next";
+import { CustomAnalytics } from "./custom-analytics";
 
 const geistSans = Geist({
   subsets: ["latin"],
@@ -71,7 +71,7 @@ export default function RootLayout({
     >
       <body className="bg-background font-sans text-foreground antialiased">
         {children}
-        {process.env.NODE_ENV === "production" && <Analytics />}
+        <CustomAnalytics />
       </body>
     </html>
   );
